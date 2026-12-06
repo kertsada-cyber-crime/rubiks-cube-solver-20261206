@@ -28,7 +28,7 @@ import {
   cornerParity,
 } from './tables.mjs';
 
-export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false } = {}) {
+export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false, order = null } = {}) {
   // Starting coordinates of the scrambled cube.
   const flip0 = COORD.flip.get(cube);
   const twist0 = COORD.twist.get(cube);
@@ -39,6 +39,23 @@ export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false
   const urToUl0 = COORD.URtoUL.get(cube);
   const ubToDf0 = COORD.UBtoDF.get(cube);
 
+  // The order moves are tried in: by default the tables' own order, or
+  // a caller-supplied permutation of the 18 moves. A different order
+  // explores a different prefix of the depth-first tree within the same
+  // node cap, which is how a short solution hiding past the usual
+  // prefix turns up.
+  const N1 = NEXT1.slice();
+  const N2 = NEXT2.slice();
+  if (order !== null) {
+    const rank = new Int8Array(18);
+    for (let i = 0; i < 18; i++) rank[order[i]] = i;
+    const sortByRank = (list) => Int8Array.from(list).sort((a, b) => rank[a] - rank[b]);
+    for (let last = 0; last < 7; last++) {
+      N1[last] = sortByRank(NEXT1[last]);
+      N2[last] = sortByRank(NEXT2[last]);
+    }
+  }
+
   const path = new Int8Array(40); // the moves of the solution being built
   let best = null; // shortest solution found, as move numbers
   let bestLen = maxLength + 1;
@@ -46,9 +63,15 @@ export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false
   let halted = false; // true once the budget is spent or `first` is met
 
   // Lower bound on the moves still needed in phase 1: the further of the
-  // (slice, flip) and (slice, twist) pruning tables.
-  const h1 = (flip, twist, slice) =>
-    Math.max(T.sliceFlip[N_SLICE * flip + slice], T.sliceTwist[N_SLICE * twist + slice]);
+  // (slice, flip), (slice, twist) and joint (flip, twist) pruning
+  // tables. The joint table's depth is at most 10, so when 10 or more
+  // moves remain it cannot prune and the lookup is skipped.
+  const h1 = (flip, twist, slice, left) =>
+    Math.max(
+      T.sliceFlip[N_SLICE * flip + slice],
+      T.sliceTwist[N_SLICE * twist + slice],
+      left < 10 ? T.twistFlip[(twist << 11) | flip] : 0,
+    );
 
   // Lower bound on the moves still needed in phase 2: the further of the
   // (slice-order, URtoDF, parity) and (slice-order, URFtoDLF, parity)
@@ -70,7 +93,7 @@ export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false
     }
     if (left === 0) return h2(urToDf, urfToDlf, frToBr, parity) === 0;
     if (h2(urToDf, urfToDlf, frToBr, parity) > left) return false;
-    const next = NEXT2[lastFace];
+    const next = N2[lastFace];
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
       path[depth] = m;
@@ -135,13 +158,13 @@ export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false
       return;
     }
     if (left === 0) {
-      if (h1(flip, twist, slice) === 0 && (depth === 0 || !IN_MOVES2[path[depth - 1]])) {
+      if (h1(flip, twist, slice, 0) === 0 && (depth === 0 || !IN_MOVES2[path[depth - 1]])) {
         enterPhase2(depth);
       }
       return;
     }
-    if (h1(flip, twist, slice) > left) return;
-    const next = NEXT1[lastFace];
+    if (h1(flip, twist, slice, left) > left) return;
+    const next = N1[lastFace];
     for (let k = 0; k < next.length; k++) {
       const m = next[k];
       path[depth] = m;

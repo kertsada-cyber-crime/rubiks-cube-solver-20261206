@@ -347,6 +347,16 @@ export function buildTables() {
     const flip = (i / N_SLICE) | 0;
     return T.flip[flip * 18 + m] * N_SLICE + ((T.FRtoBR[slice * 24 * 18 + m] / 24) | 0);
   });
+  // Joint (flip, twist) pruning for phase 1: ignoring the slice can only
+  // shorten the distance, so it is an admissible bound, and it is
+  // stronger than either slice table alone where the slice is already
+  // nearly right. Index = twist * 2048 + flip, so the flip is the low
+  // 11 bits and the twist a shift away. BFS from solved, max depth 10.
+  T.twistFlip = buildPruningTable(N_TWIST * N_FLIP, allMoves, (i, m) => {
+    const flip = i & (N_FLIP - 1);
+    const twist = i >> 11;
+    return (T.twist[twist * 18 + m] << 11) | T.flip[flip * 18 + m];
+  });
   // Phase-2 pruning: (slice-order, URFtoDLF, corner parity) and
   // (slice-order, URtoDF, corner parity). Once phase 1 is done the slice
   // edges sit in the slice, so FRtoBR is just its order part (0..23), and

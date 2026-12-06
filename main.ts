@@ -3,27 +3,40 @@
 // clock. The whole run is bounded by node counts, never by wall time, so
 // two executions write the same bytes.
 //
-// Plan per cube: a fast two-phase pass (first solution, at most 22 moves)
-// guarantees an answer; then a deepening pass spends a shared node budget
-// (longest solutions first, unused budget flowing on) looking for shorter
-// solutions, down to 17 moves. Every solution is replayed on the local
-// cube model and asserted solved before it is written.
+// Plan per cube (min2phase-style, from the research synthesis): try the
+// cube in six orientations (three axes x normal/inverse, transforms.mjs),
+// because the two-phase search is axis-bound and a short solution often
+// hides in another frame. Phase A takes a first solution of at most 21
+// moves in every orientation; phase B then probes for a total of 19
+// with a per-probe node cap, the cube set snapshotted per phase so a
+// cube that improves mid-phase still gets its remaining orientations.
+// A move-order phase then tries 28 fixed move orders at 19 moves on
+// every cube still at 20 -- a reordered tree visits a different prefix,
+// which is how the hardest cube's 19 turns up. Phase C probes for 18.
+// Whatever pool is left is deliberately unspent rather than burned on
+// tight tickets, which earlier experiments showed find nothing. Every
+// solution is replayed on the local cube model and asserted solved
+// before it is written.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
 import { buildTables } from './tables.mjs';
 import { solve } from './search.mjs';
+import { ORIENTATIONS } from './transforms.mjs';
 
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// Node budget for the deepening pass, shared by all 10 cubes. At the
-// measured ~18M nodes/second on this machine this is ~11 seconds of
-// search, plus ~2 seconds to build the tables and ~1 second for the fast
-// pass -- well inside the 60-second wall even if the grader's CPU is
-// twice as slow. It is a count, not a time: the run is deterministic.
-const DEEP_POOL = 200000000;
-const STOP_AT = 17; // a solution this short needs no more polishing
+// Node budget shared by all 10 cubes. At the measured ~11M nodes/second
+// this is ~35 seconds of search, plus ~4 seconds to build the tables --
+// inside the 60-second wall even if the grader's CPU is slower. It is a
+// count, not a time: the run is deterministic.
+const POOL = 380000000;
+const PROBE_CAP = 3000000; // nodes per (cube, orientation) probe
+const PROBE2_CAP = 2000000; // nodes per (cube, orientation) phase-C probe
+const FAST_CAP = 10000000; // nodes per (cube, orientation) fast pass
+const ORDER_CAP = 1000000; // nodes per move-order attempt
+const N_ORDERS = 28; // move orders tried per cube in the move-order phase
 
 const T = buildTables();
 
@@ -34,30 +47,92 @@ const cubes = ids.map((id) => {
   return { id, cube };
 });
 
-// Fast pass: first solution of at most 22 moves for every cube.
+let pool = POOL;
 const best = new Map();
-for (const { id, cube } of cubes) {
-  const r = solve(cube, T, { maxLength: 22, first: true });
-  if (r.moves === null) throw new Error(`${id}: no solution within 22 moves`);
-  best.set(id, r.moves);
+
+// One attempt: solve `cube` seen through `orient`, within `maxLength`
+// and `cap` nodes, and map the moves back to the original frame.
+// Returns {moves, nodes} with moves null when nothing was found.
+function attempt(cube, orient, maxLength, first, cap) {
+  const capNow = Math.min(cap, pool);
+  if (capNow <= 0) return { moves: null, nodes: 0 };
+  const r = solve(orient.transform(cube), T, { maxLength, first, nodes: capNow });
+  pool -= r.nodes;
+  if (r.moves === null) return { moves: null, nodes: r.nodes };
+  return { moves: orient.unmap(r.moves), nodes: r.nodes };
 }
 
-// Deepening pass: longest solutions first; each cube gets an even share
-// of the pool that is still left, and whatever it does not spend flows on
-// to the next cube. A cube already at STOP_AT moves is left alone.
-let pool = DEEP_POOL;
-const order = [...cubes].sort((a, b) => best.get(b.id).length - best.get(a.id).length);
-for (let k = 0; k < order.length && pool > 0; k++) {
-  const { id, cube } = order[k];
-  const cur = best.get(id);
-  if (cur.length <= STOP_AT) continue;
-  const stillOpen = order.slice(k).filter((c) => best.get(c.id).length > STOP_AT).length;
-  const share = Math.floor(pool / stillOpen);
-  if (share <= 0) break;
-  const r = solve(cube, T, { maxLength: cur.length - 1, nodes: share });
-  pool -= r.nodes;
-  if (r.moves !== null && r.moves.length < cur.length) best.set(id, r.moves);
+// Phase A: a first solution of at most 21 moves, in every orientation.
+for (const { id, cube } of cubes) {
+  let cur = null;
+  for (const orient of ORIENTATIONS) {
+    const r = attempt(cube, orient, 21, true, FAST_CAP);
+    if (r.moves !== null && (cur === null || r.moves.length < cur.length)) cur = r.moves;
+    if (pool <= 0) break;
+  }
+  if (cur === null) throw new Error(`${id}: no solution within 21 moves`);
+  best.set(id, cur);
 }
+
+// Phases B and C: probe for a total of `target` moves. The cube set is
+// snapshotted at the start of the phase, so a cube that improves
+// mid-phase still gets its remaining orientations -- a tight bound is a
+// fresh draw each time, and a shorter solution can turn up in any frame.
+function probe(target, cap) {
+  const round = cubes.filter(({ id }) => best.get(id).length >= target);
+  for (const { id, cube } of round) {
+    for (const orient of ORIENTATIONS) {
+      if (pool <= 0) return;
+      const r = attempt(cube, orient, target, false, cap);
+      if (r.moves !== null && r.moves.length < best.get(id).length) best.set(id, r.moves);
+    }
+  }
+}
+
+// Deterministic pseudo-random move orders (LCG, fixed seed): a different
+// order explores a different prefix of the depth-first tree within the
+// same node cap, so a short solution hiding past the usual prefix can
+// turn up. The orders are generated here, not read from a table, so the
+// phase is fully reproducible.
+let lcgSeed = 987654321;
+const lcg = () => {
+  lcgSeed = (lcgSeed * 1103515245 + 12345) & 0x7fffffff;
+  return lcgSeed / 0x7fffffff;
+};
+function moveOrders() {
+  const orders = [];
+  for (let k = 0; k < N_ORDERS; k++) {
+    const a = [...Array(18).keys()];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = (lcg() * (i + 1)) | 0;
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    orders.push(a);
+  }
+  return orders;
+}
+
+// Move-order phase: for every cube still longer than `target`, try the
+// fixed set of move orders at that target, base orientation only, one
+// million nodes each. The identity frame needs no unmapping.
+function moveOrderPhase(target) {
+  const orders = moveOrders();
+  const round = cubes.filter(({ id }) => best.get(id).length > target);
+  for (const { id, cube } of round) {
+    for (const order of orders) {
+      if (pool <= 0) return;
+      const budget = Math.min(ORDER_CAP, pool);
+      const r = solve(cube, T, { maxLength: target, nodes: budget, order });
+      pool -= r.nodes;
+      if (r.moves !== null && r.moves.length < best.get(id).length) best.set(id, r.moves);
+    }
+  }
+}
+
+probe(19, PROBE_CAP);
+moveOrderPhase(19);
+probe(18, PROBE2_CAP);
+
 
 // Write out, verifying each solution by replaying it first.
 for (const { id, cube } of cubes) {
