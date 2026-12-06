@@ -1,0 +1,36 @@
+rubiks-cube-solver-20261206: a two-phase Rubik's Cube solver for make.fun's
+rubiks-cube-solver-01-run-20261206, written from scratch for this entry.
+The two-phase algorithm is Herbert Kociemba's; the cube model and the
+coordinate system follow cubejs 1.3.2, as the kit's own baseline does:
+
+cubejs 1.3.2 (https://github.com/ldez/cubejs)
+  licence    MIT
+  copyright  Copyright (c) 2013-2017 Petri Lehtinen; Copyright (c) 2018 Ludovic Fernandez
+  used       the cubie model and face turns (cube.mjs) and the two-phase
+             coordinates, move and pruning tables (tables.mjs), adapted
+             from its src/cube.coffee and src/solve.coffee; the search
+             itself (search.mjs) and the driver (main.ts) are original
+             work written for this entry
+
+cubejs's licence, word for word:
+
+Copyright (c) 2013-2017 Petri Lehtinen <petri@digip.org>
+Copyright (c) 2018 Ludovic Fernandez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
