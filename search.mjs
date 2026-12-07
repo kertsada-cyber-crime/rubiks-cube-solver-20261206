@@ -15,7 +15,9 @@
 //   solve(cube, T, {maxLength, nodes, first})
 //     -> {moves, nodes}: moves is an array of move numbers, or null when
 //        nothing within maxLength was found; nodes is how many search
-//        nodes were spent.
+//        nodes were spent. `d1` restricts the phase-1 deepening to one
+//        exact phase-1 length (the deep probes use 13); `order` is a
+//        caller-supplied permutation of the 18 moves tried first.
 
 import {
   COORD,
@@ -28,7 +30,7 @@ import {
   cornerParity,
 } from './tables.mjs';
 
-export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false, order = null } = {}) {
+export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false, order = null, d1 = null } = {}) {
   // Starting coordinates of the scrambled cube.
   const flip0 = COORD.flip.get(cube);
   const twist0 = COORD.twist.get(cube);
@@ -181,9 +183,13 @@ export function solve(cube, T, { maxLength = 22, nodes = Infinity, first = false
   }
 
   // Iterative deepening on the phase-1 length; bestLen shrinks as shorter
-  // solutions turn up, which ends the loop early.
-  for (let d1 = 0; d1 < bestLen && !halted; d1++) {
-    phase1(0, d1, flip0, twist0, slice0, 6);
+  // solutions turn up, which ends the loop early. With `d1` set, only
+  // that one phase-1 length is tried.
+  const d1List = d1 === null ? null : [d1];
+  for (let k = 0; (d1List === null ? k < bestLen : k < d1List.length) && !halted; k++) {
+    const d = d1List === null ? k : d1List[k];
+    if (d >= bestLen) break;
+    phase1(0, d, flip0, twist0, slice0, 6);
   }
   return { moves: best, nodes: spent };
 }
